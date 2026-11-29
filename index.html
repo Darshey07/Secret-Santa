@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Secret Santa</title>
+<style>
+:root{--bg:#f6f1e9;--card:#fff;--txt:#1f2a24;--mut:#647067;--red:#b3262e;--green:#1d6b47;--line:#ddd5c8}
+@media(prefers-color-scheme:dark){:root{--bg:#121a16;--card:#1b2621;--txt:#eef3ef;--mut:#a3b1a8;--red:#d9484f;--green:#4caf7f;--line:#33423a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.5 system-ui,sans-serif;padding:16px}
+main{max-width:520px;margin:auto}
+h1{text-align:center;color:var(--red);margin:12px 0 20px}
+h2{font-size:1.1rem;margin:0 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+textarea,select,input{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:8px}
+button{font:inherit;font-weight:600;width:100%;padding:12px;border:0;border-radius:10px;background:var(--green);color:#fff;cursor:pointer;margin-top:6px}
+button.main{background:var(--red)}
+button.ghost{background:transparent;color:var(--txt);border:1px solid var(--line)}
+label.chk{display:flex;gap:8px;align-items:center}
+label.chk input{width:auto;margin:0}
+ul{list-style:none;padding:0;margin:10px 0 0}
+li{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid var(--line);padding:6px 0}
+li button{width:auto;margin:0;padding:4px 10px}
+.mut{color:var(--mut);font-size:.9rem}
+.err{color:var(--red);font-weight:600}
+.big{font-size:2rem;font-weight:800;text-align:center;color:var(--green);margin:16px 0;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>🎅 Secret Santa</h1>
+
+<section id="admin" hidden>
+  <div class="card">
+    <h2>1. Participants</h2>
+    <p class="mut">Un nom par ligne (3 minimum).</p>
+    <textarea id="names" rows="8" placeholder="Alice&#10;Bruno&#10;Chloé"></textarea>
+  </div>
+  <div class="card">
+    <h2>2. Exclusions (facultatif)</h2>
+    <select id="from" aria-label="Qui tire"></select>
+    <p class="mut">ne peut pas tirer</p>
+    <select id="to" aria-label="Personne exclue"></select>
+    <label class="chk"><input type="checkbox" id="both"> Et inversement</label>
+    <button id="add" class="ghost">Ajouter l'exclusion</button>
+    <ul id="list"></ul>
+  </div>
+  <button id="draw" class="main">Lancer le tirage</button>
+  <p id="msg" class="err" role="alert"></p>
+  <div id="result" class="card" hidden>
+    <h2>3. Lien à partager</h2>
+    <p class="mut">Gardez ce lien : relancer le tirage en crée un nouveau avec d'autres résultats.</p>
+    <input id="link" readonly>
+    <button id="copy">Copier le lien</button>
+    <p id="local" class="err" hidden>Page ouverte en local : mettez-la d'abord en ligne, sinon le lien ne marchera pas chez les autres.</p>
+  </div>
+</section>
+
+<section id="player" hidden>
+  <div id="pick" class="card"><h2>Qui êtes-vous ?</h2><div id="who"></div></div>
+  <div id="confirm" class="card" hidden>
+    <h2 id="q"></h2>
+    <p class="mut">Ne regardez que votre propre tirage.</p>
+    <button id="yes" class="main">Oui, voir mon tirage</button>
+    <button id="no" class="ghost">Retour</button>
+  </div>
+  <div id="reveal" class="card" hidden>
+    <p style="text-align:center">Vous offrez un cadeau à…</p>
+    <div class="big" id="target"></div>
+    <button id="hide">Masquer</button>
+  </div>
+</section>
+<p id="bad" class="card err" hidden>Ce lien est incomplet ou invalide. Demandez à l'organisateur de le renvoyer.</p>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const rand = n => { const a = new Uint32Array(1), lim = Math.floor(4294967296 / n) * n;
+  do crypto.getRandomValues(a); while (a[0] >= lim); return a[0] % n; };
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = rand(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+/* Tirage : r[i] = index de la personne tirée par i, ou null si impossible */
+function drawNames(n, banned) {
+  const ok = (i, j) => i !== j && !banned.has(i + ">" + j);
+  const ids = [...Array(n).keys()];
+  // Essais aléatoires (équitables entre toutes les solutions)
+  for (let t = 0; t < 5000; t++) {
+    const p = shuffle([...ids]);
+    if (p.every((j, i) => ok(i, j))) return p;
+  }
+  // Secours pour les contraintes serrées : couplage qui trouve toujours une solution si elle existe
+  const giver = Array(n).fill(-1);
+  const place = (i, seen) => shuffle([...ids]).some(j => {
+    if (!ok(i, j) || seen.has(j)) return false;
+    seen.add(j);
+    if (giver[j] < 0 || place(giver[j], seen)) { giver[j] = i; return true; }
+    return false;
+  });
+  for (const i of shuffle([...ids])) if (!place(i, new Set())) return null;
+  const r = Array(n);
+  giver.forEach((i, j) => r[i] = j);
+  return r;
+}
+
+/* Le lien contient le tirage, brouillé pour ne pas être lisible à l'oeil */
+function mask(bytes, salt) {
+  let s = salt >>> 0 || 1;
+  return bytes.map(b => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return b ^ (s & 255); });
+}
+function encode(names, r) {
+  const salt = crypto.getRandomValues(new Uint32Array(1))[0];
+  const data = new TextEncoder().encode(JSON.stringify({ n: names, r }));
+  const out = [salt >>> 24, salt >>> 16 & 255, salt >>> 8 & 255, salt & 255, ...mask(data, salt)];
+  return btoa(String.fromCharCode(...out)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function decode(str) {
+  const b = Uint8Array.from(atob(str.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+  const salt = (b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3]) >>> 0;
+  const d = JSON.parse(new TextDecoder().decode(mask(b.slice(4), salt)));
+  if (!Array.isArray(d.n) || !Array.isArray(d.r) || d.n.length !== d.r.length || !d.r.every(j => j in d.n)) throw 0;
+  return d;
+}
+
+/* Organisateur */
+let excl = [];
+const getNames = () => $("names").value.split("\n").map(s => s.trim()).filter(Boolean);
+function save() { try { localStorage.setItem("santa", JSON.stringify({ t: $("names").value, excl, link: $("link").value })); } catch (e) {} }
+function changed() { $("result").hidden = true; $("link").value = ""; $("msg").textContent = ""; save(); }
+function refresh() {
+  const names = getNames();
+  for (const id of ["from", "to"]) {
+    const old = $(id).value;
+    $(id).replaceChildren(new Option("Choisir un nom", ""), ...names.map(n => new Option(n, n)));
+    $(id).value = names.includes(old) ? old : "";
+  }
+  excl = excl.filter(([a, b]) => names.includes(a) && names.includes(b));
+  $("list").replaceChildren(...excl.map(([a, b], k) => {
+    const li = document.createElement("li"), s = document.createElement("span"), x = document.createElement("button");
+    s.textContent = a + " ✋ " + b; x.textContent = "✕"; x.className = "ghost"; x.setAttribute("aria-label", "Supprimer");
+    x.onclick = () => { excl.splice(k, 1); refresh(); changed(); };
+    li.append(s, x); return li;
+  }));
+}
+function initAdmin() {
+  $("admin").hidden = false;
+  try { const s = JSON.parse(localStorage.getItem("santa"));
+    if (s) { $("names").value = s.t; excl = s.excl; if (s.link) { $("link").value = s.link; $("result").hidden = false; } } } catch (e) {}
+  $("local").hidden = location.protocol !== "file:";
+  refresh();
+  $("names").oninput = () => { changed(); };
+  $("names").onchange = () => { refresh(); save(); };
+  $("add").onclick = () => {
+    const a = $("from").value, b = $("to").value;
+    if (!a || !b || a === b) return $("msg").textContent = "Choisissez deux personnes différentes.";
+    const pairs = $("both").checked ? [[a, b], [b, a]] : [[a, b]];
+    for (const p of pairs) if (!excl.some(e => e[0] === p[0] && e[1] === p[1])) excl.push(p);
+    changed(); refresh();
+  };
+  $("draw").onclick = () => {
+    refresh(); changed();
+    const names = getNames();
+    if (names.length < 3) return $("msg").textContent = "Il faut au moins 3 participants.";
+    if (new Set(names.map(n => n.toLocaleLowerCase("fr"))).size !== names.length)
+      return $("msg").textContent = "Deux noms sont identiques : ajoutez une initiale.";
+    const banned = new Set(excl.map(([a, b]) => names.indexOf(a) + ">" + names.indexOf(b)));
+    const r = drawNames(names.length, banned);
+    if (!r) return $("msg").textContent = "Tirage impossible : retirez une ou plusieurs exclusions.";
+    $("link").value = location.href.split("#")[0] + "#t=" + encode(names, r);
+    $("result").hidden = false; save();
+    $("result").scrollIntoView({ behavior: "smooth" });
+  };
+  $("copy").onclick = async () => {
+    try { await navigator.clipboard.writeText($("link").value); }
+    catch (e) { $("link").select(); document.execCommand("copy"); }
+    $("copy").textContent = "Lien copié ✔";
+    setTimeout(() => $("copy").textContent = "Copier le lien", 2000);
+  };
+}
+
+/* Participant */
+function initPlayer(d) {
+  $("player").hidden = false;
+  let me = 0;
+  const show = id => { for (const s of ["pick", "confirm", "reveal"]) $(s).hidden = s !== id; if (id !== "reveal") $("target").textContent = ""; };
+  $("who").replaceChildren(...d.n.map((n, i) => {
+    const b = document.createElement("button"); b.textContent = n;
+    b.onclick = () => { me = i; $("q").textContent = "Vous êtes bien " + n + " ?"; show("confirm"); };
+    return b;
+  }));
+  $("yes").onclick = () => { show("reveal"); $("target").textContent = d.n[d.r[me]]; };
+  $("no").onclick = $("hide").onclick = () => show("pick");
+}
+
+if (location.hash.startsWith("#t=")) {
+  try { initPlayer(decode(location.hash.slice(3))); } catch (e) { $("bad").hidden = false; }
+} else initAdmin();
+addEventListener("hashchange", () => location.reload());
+</script>
+</body>
+</html>
